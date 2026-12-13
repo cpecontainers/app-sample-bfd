@@ -3,6 +3,48 @@
 apiVersion: cpecontainers.io/v1alpha1
 kind: CompatibilityRecords
 records:
+  - appVersion: 0.1.1
+    date: 2026-12-13
+    firmware:
+      name: RDK-B
+      version: 2026Q1
+      build: rdk-generic-broadband-image-armefi64-rdk-broadband-20261210003214
+      architecture: arm64
+      target: emulated
+    executionEnvironment: default (dsm, Dobby)
+    evidence:
+      tier: reproduced
+      harness: https://github.com/ispx-limited/cpe-labs
+      procedure: https://github.com/cpecontainers/app-template/blob/main/docs/testing.md
+    result: pass
+    measured:
+      # Resident memory, read to the nearest kilobyte.
+      memoryBytes: 484000
+    checks:
+      - name: install
+        result: pass
+        note: Installed by InstallDU() from a bundle made by rdkb/bundle.sh, sharing the gateway's network with CAP_NET_RAW.
+      - name: bfd-single-hop
+        result: pass
+        note: Up with osvbng (main at 495455bc, subscriber BFD on in the service profile) at 1 s timers and a 3 s detection time on both ends.
+      - name: admin-down
+        result: pass
+        note: osvbng clear circuit sent AdminDown with Diag 7; the app renewed 0.6 s after the clear, osvbng had the session again at 4.3 s and BFD was Up at 6.7 s.
+      - name: detection
+        result: pass
+        note: With the access link cut, both ends went Down with Control Detection Time Expired within 2.8 s, and Up again 1.2 s after it was restored.
+      - name: fallback
+        result: pass
+        note: With BFD off in osvbng's profile, the app used RFC 9747 echo, which osvbng reflected with TTL 254.
+      - name: firewall
+        result: pass
+        note: RDK-B's firewall drops osvbng's BFD replies before an ordinary socket; the app reads them from a packet socket.
+      - name: usp-broker
+        result: pass
+        note: Registered its object; the gateway's agent served a Get of every parameter.
+      - name: uninstall
+        result: pass
+        note: The process stopped and the object left the gateway's data model.
   - appVersion: 0.1.0
     date: 2026-12-13
     firmware:

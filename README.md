@@ -41,6 +41,29 @@ on the [usp](https://github.com/cpecontainers/usp) library.
 
 ## Seen working
 
+**Single-hop BFD on RDK-B 2026Q1 against osvbng** (64-bit Arm, emulated
+in [cpe-labs](https://github.com/ispx-limited/cpe-labs), the gateway's
+WAN on a QinQ access circuit of
+[osvbng](https://github.com/veesix-networks/osvbng) with subscriber BFD
+on in the service profile):
+
+- the session came Up at 1 second timers, 3 second detection, on both
+  ends, each holding the other's discriminator;
+- `osvbng clear circuit ac-1`:
+
+  | Time | What happened |
+  |---|---|
+  | 0 s | The session cleared on osvbng |
+  | 0.6 s | AdminDown from osvbng, Diag 7; renew asked of the gateway |
+  | 4.3 s | osvbng has the session again, with the same address |
+  | 6.7 s | BFD Up on both ends |
+
+- the access link cut: both ends Down, Control Detection Time Expired,
+  within 2.8 seconds; Up again 1.2 seconds after it was restored;
+- BFD off in osvbng's profile: no answer to single-hop BFD, so RFC 9747
+  echo, reflected by osvbng with TTL 254;
+- app-sample-ipoe-health ran beside it, Up, on the same port 3785.
+
 **Single-hop BFD against FRR 10.2.1's `bfdd`**, an independent
 implementation, configured as a passive peer, with the app on a Linux
 host as the gateway:
@@ -52,11 +75,7 @@ host as the gateway:
 - with FRR's BFD stopped, the app went Down with Control Detection Time
   Expired after its detection time, and came back Up when FRR did.
 
-**RFC 9747 echo on RDK-B 2026Q1** (64-bit Arm, emulated in
-[cpe-labs](https://github.com/ispx-limited/cpe-labs)), with the
-gateway's WAN on a QinQ access circuit of
-[osvbng](https://github.com/veesix-networks/osvbng), which does not run
-BFD yet:
+**RFC 9747 echo on RDK-B 2026Q1 against osvbng** before it ran BFD:
 
 | Time | What happened |
 |---|---|
@@ -135,11 +154,17 @@ without strict uRPF.
 
 ## What the gateway has to give it
 
-- **The gateway's own network.** Single-hop BFD is ordinary UDP from the
-  leased address.
-- **A packet socket** (CAP_NET_RAW), for echo only. An ordinary socket
-  cannot send a packet for a local address out of an interface, or
-  receive one that comes back with a local source.
+- **The gateway's own network.** Single-hop BFD goes out as ordinary UDP
+  from the leased address.
+- **A packet socket** (CAP_NET_RAW), for both methods. A gateway's
+  firewall drops input by default, and the BNG's BFD replies, from its
+  own source port to 3784, match no flow connection tracking knows: on
+  RDK-B 2026Q1 they never reached an ordinary socket. The app reads them
+  from a packet socket, before the firewall, and keeps a UDP socket bound
+  to 3784 only so that the kernel does not answer with ICMP port
+  unreachable where they are let in. Echo needs one anyway: an ordinary
+  socket cannot send a packet for a local address out of an interface,
+  or receive one that comes back with a local source.
 - **The Broker's sockets**, to publish the object and to renew.
 
 ## Install
@@ -178,7 +203,7 @@ network at install; neither has run with it here.
 | Binary, armv7 | 470 KB |
 | Binary, aarch64 | 456 KB |
 | Binary, x86_64 and the image | 504 KB |
-| Resident memory, running on RDK-B 2026Q1 | 488 KB |
+| Resident memory, running on RDK-B 2026Q1 | 484 KB |
 | Threads | 2: the session and the Broker connection |
 | Writes to storage | none |
 | On the wire | One 52-byte IPv4 packet each way per interval |
@@ -203,8 +228,6 @@ in the same `SHA256SUMS` and attestations.
 
 ## Limitations
 
-- Single-hop BFD has run against FRR's `bfdd`, not against a BNG on
-  gateway firmware: osvbng's subscriber BFD is being built.
 - No authentication. RFC 9747 recommends it for echo; per-subscriber keys
   for single-hop BFD cannot be provisioned.
 - IPv4 only.

@@ -31,8 +31,7 @@ spec:
     - feature: host-network
       level: required
     - feature: packet-socket
-      level: optional
-      without: No RFC 9747 echo, so nothing is checked against a BNG that does not run BFD.
+      level: required
     - feature: usp-broker
       level: optional
       without: Nothing is published. State changes are printed to stdout only.
