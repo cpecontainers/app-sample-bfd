@@ -9,8 +9,9 @@
 //! to the gateway's own address and sent to the BNG's MAC, which routes it
 //! back with TTL 254. The kernel would deliver a packet for a local
 //! address to itself without it leaving, and drops one that comes back
-//! with a local source, so echo uses a packet socket on the WAN interface
-//! and needs CAP_NET_RAW in the gateway's network namespace.
+//! with a local source, so echo uses a packet socket on the WAN interface.
+//! So does single-hop BFD on receive, past the gateway's firewall. Both
+//! need CAP_NET_RAW in the gateway's network namespace.
 
 use crate::bfd;
 use std::io;
@@ -43,25 +44,34 @@ fn setsockopt(fd: i32, level: i32, name: i32, value: i32) -> io::Result<()> {
     .map(|_| ())
 }
 
-/// The two sockets of a single-hop session: one sends from the session's
-/// fixed source port, one receives on 3784 and reports each packet's TTL.
+/// A single-hop session's sockets. Packets go out from the session's fixed
+/// source port on an ordinary UDP socket. They come in on a packet socket:
+/// a gateway's firewall drops input by default, and BFD's replies, from the
+/// BNG's own source port to 3784, match no flow connection tracking knows,
+/// so an ordinary socket on 3784 would never see them. A UDP socket stays
+/// bound to 3784 all the same, so that where the firewall lets them in the
+/// kernel does not answer with ICMP port unreachable; it is drained unread.
 pub struct Control {
     tx: UdpSocket,
     rx: UdpSocket,
+    tap: Tap,
+    local: Ipv4Addr,
     peer: SocketAddrV4,
 }
 
 impl Control {
-    pub fn open(local: Ipv4Addr, peer: Ipv4Addr, src_port: u16) -> io::Result<Control> {
+    pub fn open(local: Ipv4Addr, peer: Ipv4Addr, src_port: u16, index: u32) -> io::Result<Control> {
         let tx = UdpSocket::bind((local, src_port))?;
         setsockopt(tx.as_raw_fd(), libc::IPPROTO_IP, libc::IP_TTL, 255)?;
         // DSCP CS6, as BFD is usually marked.
         setsockopt(tx.as_raw_fd(), libc::IPPROTO_IP, libc::IP_TOS, 0xc0)?;
         let rx = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, bfd::CONTROL_PORT))?;
-        setsockopt(rx.as_raw_fd(), libc::IPPROTO_IP, libc::IP_RECVTTL, 1)?;
+        rx.set_nonblocking(true)?;
         Ok(Control {
             tx,
             rx,
+            tap: Tap::open(index, bfd::CONTROL_PORT)?,
+            local,
             peer: SocketAddrV4::new(peer, bfd::CONTROL_PORT),
         })
     }
@@ -71,51 +81,23 @@ impl Control {
     }
 
     pub fn fd(&self) -> i32 {
-        self.rx.as_raw_fd()
+        self.tap.fd
     }
 
-    /// One packet from the peer that arrived with TTL 255, if one is
-    /// waiting. Anything else is read and dropped.
+    /// One packet from the peer to this end that arrived with TTL 255
+    /// (RFC 5881 section 5), if one is waiting. Anything else is dropped.
     pub fn recv(&self) -> io::Result<Option<bfd::Packet>> {
-        let mut buf = [0u8; 128];
-        let mut ctrl = [0u8; 64];
-        // SAFETY: zeroed C structs, filled by recvmsg below.
-        let mut from: libc::sockaddr_in = unsafe { mem::zeroed() };
-        let mut iov = libc::iovec {
-            iov_base: buf.as_mut_ptr() as *mut libc::c_void,
-            iov_len: buf.len(),
-        };
-        // SAFETY: as above.
-        let mut msg: libc::msghdr = unsafe { mem::zeroed() };
-        msg.msg_name = &mut from as *mut _ as *mut libc::c_void;
-        msg.msg_namelen = mem::size_of::<libc::sockaddr_in>() as u32;
-        msg.msg_iov = &mut iov;
-        msg.msg_iovlen = 1;
-        msg.msg_control = ctrl.as_mut_ptr() as *mut libc::c_void;
-        msg.msg_controllen = ctrl.len() as _;
-        // SAFETY: every pointer in msg outlives the call.
-        let n =
-            match os(unsafe { libc::recvmsg(self.rx.as_raw_fd(), &mut msg, libc::MSG_DONTWAIT) }) {
-                Ok(n) => n as usize,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-                Err(e) => return Err(e),
-            };
-        let mut ttl = None;
-        // SAFETY: walking the control messages recvmsg wrote.
-        unsafe {
-            let mut c = libc::CMSG_FIRSTHDR(&msg);
-            while !c.is_null() {
-                if (*c).cmsg_level == libc::IPPROTO_IP && (*c).cmsg_type == libc::IP_TTL {
-                    ttl = Some(*(libc::CMSG_DATA(c) as *const i32));
+        let mut scratch = [0u8; 64];
+        while self.rx.recv(&mut scratch).is_ok() {}
+        let mut buf = [0u8; 256];
+        while let Some(n) = self.tap.recv(&mut buf)? {
+            if let Some((src, dst, 255, payload)) = parse(&buf[..n], bfd::CONTROL_PORT) {
+                if src == *self.peer.ip() && dst == self.local {
+                    return Ok(bfd::Packet::decode(payload));
                 }
-                c = libc::CMSG_NXTHDR(&msg, c);
             }
         }
-        let src = Ipv4Addr::from(u32::from_be(from.sin_addr.s_addr));
-        if ttl != Some(255) || src != *self.peer.ip() {
-            return Ok(None);
-        }
-        Ok(bfd::Packet::decode(&buf[..n]))
+        Ok(None)
     }
 }
 
@@ -164,28 +146,43 @@ pub fn echo_frame(own: Ipv4Addr, src_port: u16, id: u16, payload: &[u8]) -> Vec<
     p
 }
 
-/// The TTL and BFD payload of a looped-back echo packet for `own`.
-pub fn echo_parse(packet: &[u8], own: Ipv4Addr) -> Option<(u8, &[u8])> {
+/// The source, destination, TTL and UDP payload of an IPv4 UDP packet to
+/// `port`.
+pub fn parse(packet: &[u8], port: u16) -> Option<(Ipv4Addr, Ipv4Addr, u8, &[u8])> {
     let ihl = usize::from(packet.first()? & 0x0f) * 4;
     if packet.first()? >> 4 != 4 || *packet.get(9)? != 17 || ihl < 20 {
         return None;
     }
-    if packet.get(16..20)? != own.octets() {
-        return None;
-    }
+    let addr = |i: usize| -> Option<Ipv4Addr> {
+        Some(Ipv4Addr::new(
+            *packet.get(i)?,
+            *packet.get(i + 1)?,
+            *packet.get(i + 2)?,
+            *packet.get(i + 3)?,
+        ))
+    };
     let udp = packet.get(ihl..)?;
-    if u16::from_be_bytes([*udp.get(2)?, *udp.get(3)?]) != bfd::ECHO_PORT {
+    if u16::from_be_bytes([*udp.get(2)?, *udp.get(3)?]) != port {
         return None;
     }
-    Some((*packet.get(8)?, udp.get(8..)?))
+    Some((addr(12)?, addr(16)?, *packet.get(8)?, udp.get(8..)?))
 }
 
-pub struct Echo {
+/// The TTL and BFD payload of a looped-back echo packet for `own`.
+pub fn echo_parse(packet: &[u8], own: Ipv4Addr) -> Option<(u8, &[u8])> {
+    match parse(packet, bfd::ECHO_PORT)? {
+        (_, dst, ttl, payload) if dst == own => Some((ttl, payload)),
+        _ => None,
+    }
+}
+
+/// A packet socket on one interface that sees only UDP to one port.
+struct Tap {
     fd: i32,
     index: u32,
 }
 
-impl Drop for Echo {
+impl Drop for Tap {
     fn drop(&mut self) {
         // SAFETY: a descriptor this struct owns.
         unsafe { libc::close(self.fd) };
@@ -205,9 +202,8 @@ fn link(index: u32, mac: Option<&[u8; 6]>) -> libc::sockaddr_ll {
     sa
 }
 
-impl Echo {
-    /// A packet socket on one interface that sees only UDP to 3785.
-    pub fn open(index: u32) -> io::Result<Echo> {
+impl Tap {
+    fn open(index: u32, port: u16) -> io::Result<Tap> {
         // SAFETY: plain socket calls; every pointer passed outlives the call.
         unsafe {
             let fd = os(libc::socket(
@@ -215,7 +211,7 @@ impl Echo {
                 libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
                 i32::from(ETH_P_IP.to_be()),
             ))?;
-            let s = Echo { fd, index };
+            let s = Tap { fd, index };
             let mut code = [
                 libc::sock_filter {
                     code: 0x30,
@@ -257,7 +253,7 @@ impl Echo {
                     code: 0x15,
                     jt: 0,
                     jf: 1,
-                    k: u32::from(bfd::ECHO_PORT),
+                    k: u32::from(port),
                 },
                 libc::sock_filter {
                     code: 0x06,
@@ -293,11 +289,7 @@ impl Echo {
         }
     }
 
-    pub fn fd(&self) -> i32 {
-        self.fd
-    }
-
-    pub fn send(&self, to: &[u8; 6], frame: &[u8]) -> io::Result<()> {
+    fn send(&self, to: &[u8; 6], frame: &[u8]) -> io::Result<()> {
         let sa = link(self.index, Some(to));
         // SAFETY: the buffer and address outlive the call.
         os(unsafe {
@@ -313,10 +305,10 @@ impl Echo {
         .map(|_| ())
     }
 
-    /// One looped-back echo packet for `own` that arrived with TTL 254
-    /// (RFC 9747 section 2), if one is waiting.
-    pub fn recv(&self, own: Ipv4Addr) -> io::Result<Option<bfd::Packet>> {
-        let mut buf = [0u8; 256];
+    /// The length of the next incoming packet read into `buf`, if one is
+    /// waiting. Packets on their way out, which a packet socket also sees,
+    /// are skipped.
+    fn recv(&self, buf: &mut [u8]) -> io::Result<Option<usize>> {
         loop {
             // SAFETY: an all-zero sockaddr_ll is valid; recvfrom fills it.
             let mut from: libc::sockaddr_ll = unsafe { mem::zeroed() };
@@ -336,14 +328,44 @@ impl Echo {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
                 Err(e) => return Err(e),
             };
-            // Our own packet on its way out is seen here too.
-            if from.sll_pkttype == libc::PACKET_OUTGOING {
-                continue;
+            if from.sll_pkttype != libc::PACKET_OUTGOING {
+                return Ok(Some(n));
             }
+        }
+    }
+}
+
+/// RFC 9747 echo on the WAN: BFD packets to the gateway's own address,
+/// sent to the BNG's MAC.
+pub struct Echo {
+    tap: Tap,
+}
+
+impl Echo {
+    pub fn open(index: u32) -> io::Result<Echo> {
+        Ok(Echo {
+            tap: Tap::open(index, bfd::ECHO_PORT)?,
+        })
+    }
+
+    pub fn fd(&self) -> i32 {
+        self.tap.fd
+    }
+
+    pub fn send(&self, to: &[u8; 6], frame: &[u8]) -> io::Result<()> {
+        self.tap.send(to, frame)
+    }
+
+    /// One looped-back echo packet for `own` that arrived with TTL 254
+    /// (RFC 9747 section 2), if one is waiting.
+    pub fn recv(&self, own: Ipv4Addr) -> io::Result<Option<bfd::Packet>> {
+        let mut buf = [0u8; 256];
+        while let Some(n) = self.tap.recv(&mut buf)? {
             if let Some((254, payload)) = echo_parse(&buf[..n], own) {
                 return Ok(bfd::Packet::decode(payload));
             }
         }
+        Ok(None)
     }
 }
 

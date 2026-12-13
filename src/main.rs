@@ -269,7 +269,7 @@ impl Run {
             (Transport::Echo(net::Echo::open(w.index)?), t)
         } else {
             (
-                Transport::Control(net::Control::open(w.address, w.router, src_port)?),
+                Transport::Control(net::Control::open(w.address, w.router, src_port, w.index)?),
                 s.timers,
             )
         };
@@ -391,8 +391,11 @@ fn main() {
                 }
             }
         }
-        // The WAN can change under a renew: look again every few seconds.
-        if now.duration_since(last_find) >= Duration::from_secs(5) {
+        // The WAN can change under a renew: look again every few seconds,
+        // and every second while there is no session, so one comes back
+        // as soon as the new lease is bound.
+        let every = Duration::from_secs(if run.is_none() { 1 } else { 5 });
+        if now.duration_since(last_find) >= every {
             last_find = now;
             match wan::find(only.as_deref()) {
                 Ok(w) => {
