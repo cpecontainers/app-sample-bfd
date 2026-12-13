@@ -103,9 +103,37 @@ against FRR when its forwarding was switched off and on.
 | `BFD_CLIENT_SOCKET` | The Broker's socket for clients, to renew | `/var/run/usp/broker_agent_path`, then `/run/usp/broker_agent_path` |
 | `BFD_SERVICE_SOCKET` | The Broker's socket for Services, to publish | `/var/run/usp/broker_controller_path`, then `/run/usp/broker_controller_path` |
 
-Second-level timers are the point: this is a subscriber's liveness, not
-fast reroute. A container on a gateway's CPU cannot promise sub-second
-timing, and nothing here relies on it.
+## Why seconds, not milliseconds
+
+BFD is best known for detecting a failure in tens of milliseconds. On a
+router that comes from hardware: the line card or network processor
+sends and checks the packets itself, so the timers do not depend on a
+busy control plane, and a link with a backup path can be switched in
+before traffic notices. That is what millisecond BFD is for.
+
+A residential gateway's IPoE session is different:
+
+- **There is nothing to fail over to.** The gateway has one WAN path.
+  What BFD buys it is knowing the session is dead, and the recovery is a
+  DHCP renew, which takes seconds on its own: 4.3 seconds for osvbng to
+  have the session again in the run above. Detecting in 50 ms instead of
+  3 s would not bring the line back any sooner.
+- **The gateway has no BFD hardware.** This app runs in a container,
+  scheduled on a CPU shared with Wi-Fi, routing and everything else on
+  the box. It can keep a one-second pace; it cannot promise a
+  sub-second one, and a missed deadline would be a false Down and a
+  needless renew.
+- **The BNG pays per subscriber.** A BNG holds one session for every
+  subscriber that runs this. At one packet a second each way, 100,000
+  subscribers are 100,000 packets a second; at 50 ms they would be
+  2,000,000. osvbng runs subscriber BFD in its data plane and sets a
+  floor of one second.
+- **The old answer was minutes or hours.** Without BFD a gateway waits
+  for its lease to run out. Three seconds is already the change that
+  matters.
+
+So the defaults are 1 second and a Detect Mult of 3, and the BNG can ask
+for slower through its Required Min RX Interval.
 
 ## The object
 
