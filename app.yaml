@@ -3,15 +3,16 @@
 apiVersion: cpecontainers.io/v1alpha1
 kind: Application
 metadata:
-  name: app
-  displayName: App
+  name: bfd
+  displayName: BFD for IPoE
   license: Apache-2.0
-  description: A heartbeat. Replace with one sentence saying what the app does.
+  description: A sample app that runs BFD between the home gateway and its BNG for the IPoE session, single-hop (RFC 5880, RFC 5881) or RFC 9747 echo, and renews the lease when the session is found dead.
 spec:
   capability:
     category: example
-    settings: environment
-    output: [stdout-json, http-post]
+    observationPoint: gateway
+    settings: usp
+    output: [usp-parameters, usp-event, stdout-json]
   implementations:
     - execution: container
       language: rust
@@ -27,9 +28,14 @@ spec:
     # Names from features.yaml in github.com/cpecontainers/index.
     # required: the app does nothing useful without it.
     # optional: one feature is unavailable without it, named in "without".
-    - feature: network
+    - feature: host-network
+      level: required
+    - feature: packet-socket
       level: optional
-      without: Nothing is delivered to a collector.
-    - feature: wan-egress-http
+      without: No RFC 9747 echo, so nothing is checked against a BNG that does not run BFD.
+    - feature: usp-broker
       level: optional
-      without: Nothing is delivered to a collector.
+      without: Nothing is published. State changes are printed to stdout only.
+    - feature: usp-broker-agent-socket
+      level: optional
+      without: A dead session is reported but the lease is not renewed.

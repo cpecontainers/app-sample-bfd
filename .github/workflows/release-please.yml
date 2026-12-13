@@ -76,18 +76,18 @@ jobs:
       # binaries, so the sums and the attestation below cover them too.
       - name: RDK-B bundles
         run: |
-          rdkb/bundle.sh out/app-aarch64-unknown-linux-musl arm64 out/app-rdkb-arm64.tar
-          rdkb/bundle.sh out/app-armv7-unknown-linux-musleabihf arm out/app-rdkb-armv7.tar
+          rdkb/bundle.sh out/bfd-aarch64-unknown-linux-musl arm64 out/bfd-rdkb-arm64.tar
+          rdkb/bundle.sh out/bfd-armv7-unknown-linux-musleabihf arm out/bfd-rdkb-armv7.tar
       - name: Checksums
-        run: cd out && sha256sum app-* > SHA256SUMS && cat SHA256SUMS
+        run: cd out && sha256sum bfd-* > SHA256SUMS && cat SHA256SUMS
       - name: Attest the binaries
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: out/app-*
+          subject-path: out/bfd-*
       - name: Attach the binaries to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" out/app-* out/SHA256SUMS --clobber
+        run: gh release upload "$TAG" out/bfd-* out/SHA256SUMS --clobber
 
       - uses: docker/login-action@v3
         with:
@@ -105,7 +105,7 @@ jobs:
           sbom: true
           tags: ${{ env.IMAGE }}:${{ env.VERSION }}
           labels: |
-            org.opencontainers.image.title=app
+            org.opencontainers.image.title=bfd
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
