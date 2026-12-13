@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.94
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+
+  binaries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Static binaries for every architecture
+        run: docker buildx build --target binaries -o out .
+      - name: Size budget
+        run: |
+          ls -l out
+          # Bytes. The budget is part of the app's contract with the
+          # gateways it runs on: raise it in app.yaml and here together,
+          # and say why in the pull request.
+          budget=1000000
+          for f in out/*; do
+            size=$(stat -c %s "$f")
+            echo "$f $size bytes"
+            [ "$size" -le "$budget" ] || { echo "$f is over the $budget byte budget"; exit 1; }
+          done
+      - name: RDK-B bundles
+        run: |
+          rdkb/bundle.sh out/app-aarch64-unknown-linux-musl arm64 app-rdkb-arm64.tar
+          rdkb/bundle.sh out/app-armv7-unknown-linux-musleabihf arm app-rdkb-armv7.tar
+          tar -tvf app-rdkb-arm64.tar

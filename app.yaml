@@ -1,0 +1,35 @@
+# What this app is, what it ships and what it needs from a gateway.
+# The cpecontainers index reads this file from a release.
+apiVersion: cpecontainers.io/v1alpha1
+kind: Application
+metadata:
+  name: app
+  displayName: App
+  license: Apache-2.0
+  description: A heartbeat. Replace with one sentence saying what the app does.
+spec:
+  capability:
+    category: example
+    settings: environment
+    output: [stdout-json, http-post]
+  implementations:
+    - execution: container
+      language: rust
+      linkage: static-musl
+      platforms: [linux/arm/v7, linux/arm64, linux/amd64]
+  footprint:
+    # Declared limits. Measured values belong in compatibility records.
+    binaryBytesMax: 1000000
+    memoryBytesMax: 4194304
+    processes: 1
+    persistentWrites: none
+  requires:
+    # Names from features.yaml in github.com/cpecontainers/index.
+    # required: the app does nothing useful without it.
+    # optional: one feature is unavailable without it, named in "without".
+    - feature: network
+      level: optional
+      without: Nothing is delivered to a collector.
+    - feature: wan-egress-http
+      level: optional
+      without: Nothing is delivered to a collector.

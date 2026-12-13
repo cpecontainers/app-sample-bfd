@@ -1,0 +1,145 @@
+name: release-please
+
+# Keeps one Release PR open against main with the next version and the
+# changelog entry built from the commits since the last tag. Merging that PR
+# creates the vX.Y.Z tag and the GitHub Release, and the publish job below
+# then builds, attests and signs what the release ships. A Release PR opened
+# with the default GITHUB_TOKEN starts no checks, which is why the step below
+# mints a GitHub App token when the repo has one configured.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {} # refresh the Release PR after a commit override
+
+permissions: {}
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Mint release token
+        id: app
+        if: vars.RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+
+      - name: Warn when no release token is configured
+        if: vars.RELEASE_APP_ID == ''
+        run: echo "::warning::RELEASE_APP_ID is not set. A Release PR opened with the default token starts no checks."
+
+      - name: Release Please
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      version: ${{ steps.release.outputs.version }}
+
+  # Runs in this workflow, on the push that merged the Release PR, so it
+  # does not depend on the tag starting a second workflow.
+  publish:
+    needs: release
+    if: needs.release.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+      TAG: ${{ needs.release.outputs.tag }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Static binaries for every architecture
+        run: |
+          docker buildx build --target binaries -o out .
+      # RDK-B pulls no image: its software module manager fetches a tar of
+      # an OCI bundle over HTTP. One per Arm architecture, around the same
+      # binaries, so the sums and the attestation below cover them too.
+      - name: RDK-B bundles
+        run: |
+          rdkb/bundle.sh out/app-aarch64-unknown-linux-musl arm64 out/app-rdkb-arm64.tar
+          rdkb/bundle.sh out/app-armv7-unknown-linux-musleabihf arm out/app-rdkb-armv7.tar
+      - name: Checksums
+        run: cd out && sha256sum app-* > SHA256SUMS && cat SHA256SUMS
+      - name: Attest the binaries
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: out/app-*
+      - name: Attach the binaries to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" out/app-* out/SHA256SUMS --clobber
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Image for every architecture
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm/v7,linux/arm64,linux/amd64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.title=app
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign the image
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+      # Some gateways' image pullers cannot read a multi-architecture
+      # index. Each architecture's image is also tagged by itself, as
+      # <version>-amd64, <version>-arm64 and <version>-armv7, and signed.
+      - name: Tag each architecture by itself
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          printf '%s' "$GH_TOKEN" | skopeo login ghcr.io -u "$ACTOR" --password-stdin
+          for platform in amd64: arm64: arm:v7; do
+            arch=${platform%%:*}
+            variant=${platform#*:}
+            tag="$VERSION-$arch$variant"
+            skopeo copy --override-os linux --override-arch "$arch" ${variant:+--override-variant "$variant"} \
+              "docker://$IMAGE:$VERSION" "docker://$IMAGE:$tag"
+            digest=$(skopeo inspect --format '{{.Digest}}' "docker://$IMAGE:$tag")
+            cosign sign --yes "$IMAGE@$digest"
+            printf '%s %s@%s\n' "$tag" "$IMAGE" "$digest" >> images-by-architecture.txt
+          done
+          cat images-by-architecture.txt
+          gh release upload "$TAG" images-by-architecture.txt --clobber
+      - name: Record the digest on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > image.txt
+          gh release upload "$TAG" image.txt --clobber
