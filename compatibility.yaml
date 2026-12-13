@@ -1,0 +1,49 @@
+# Where bfd has been run, one record per firmware build.
+# The cpecontainers catalogue reads this file from the default branch.
+apiVersion: cpecontainers.io/v1alpha1
+kind: CompatibilityRecords
+records:
+  - appVersion: 0.1.0
+    date: 2026-12-13
+    firmware:
+      name: RDK-B
+      version: 2026Q1
+      build: rdk-generic-broadband-image-armefi64-rdk-broadband-20261210003214
+      architecture: arm64
+      target: emulated
+    executionEnvironment: default (dsm, Dobby)
+    evidence:
+      tier: reproduced
+      harness: https://github.com/ispx-limited/cpe-labs
+      procedure: https://github.com/cpecontainers/app-template/blob/main/docs/testing.md
+    # Partial: osvbng does not run BFD yet, so single-hop BFD has run only
+    # against FRR's bfdd, not on this firmware against a BNG.
+    result: partial
+    measured:
+      # Resident memory, read to the nearest kilobyte.
+      memoryBytes: 488000
+    checks:
+      - name: install
+        result: pass
+        note: Installed by InstallDU() from a bundle made by rdkb/bundle.sh, sharing the gateway's network with CAP_NET_RAW.
+      - name: fallback
+        result: pass
+        note: In auto mode osvbng did not answer single-hop BFD, and after 5 packets the app used RFC 9747 echo.
+      - name: echo
+        result: pass
+        note: Echo came Up through osvbng, which returned every packet with TTL 254 as RFC 9747 requires.
+      - name: failure
+        result: pass
+        note: With the session cleared on osvbng, echo went Down with EchoFunctionFailed within 4 seconds at 1 second timers.
+      - name: renew
+        result: pass
+        note: Set Device.DHCPv4.Client.1.Renew; osvbng had the session again 3 seconds later and echo was Up 5 seconds after that.
+      - name: usp-broker
+        result: pass
+        note: Registered its object; the gateway's agent served a Get of every parameter.
+      - name: bfd-single-hop
+        result: unavailable
+        note: osvbng has no subscriber BFD yet. Run against FRR 10.2.1 bfdd in passive mode instead, outside this firmware.
+      - name: uninstall
+        result: pass
+        note: The process stopped and the object left the gateway's data model.

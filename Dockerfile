@@ -3,7 +3,7 @@
 # Static musl builds for every target architecture, cross-compiled on the
 # build host with cargo-zigbuild, then a scratch image per platform:
 #
-#   docker buildx build --platform linux/arm/v7,linux/arm64,linux/amd64 -t app .
+#   docker buildx build --platform linux/arm/v7,linux/arm64,linux/amd64 -t bfd .
 #   docker build --target binaries -o out .     # just the binaries
 FROM --platform=$BUILDPLATFORM rust:1.94-slim-bookworm AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3-pip xz-utils \
@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     set -e; mkdir -p /out; \
     for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf; do \
       cargo zigbuild --locked --release --target "$t"; \
-      cp "target/$t/release/app" "/out/app-$t"; \
+      cp "target/$t/release/bfd" "/out/bfd-$t"; \
     done; \
     ls -l /out
 
@@ -36,8 +36,8 @@ RUN case "$TARGETARCH$TARGETVARIANT" in \
       arm64) t=aarch64-unknown-linux-musl ;; \
       armv7) t=armv7-unknown-linux-musleabihf ;; \
       *) echo "unsupported $TARGETARCH$TARGETVARIANT" >&2; exit 1 ;; \
-    esac; cp "/out/app-$t" /app
+    esac; cp "/out/bfd-$t" /bfd
 
 FROM scratch
-COPY --from=pick /app /usr/bin/app
-ENTRYPOINT ["/usr/bin/app"]
+COPY --from=pick /bfd /usr/bin/bfd
+ENTRYPOINT ["/usr/bin/bfd"]

@@ -41,6 +41,6 @@ jobs:
           done
       - name: RDK-B bundles
         run: |
-          rdkb/bundle.sh out/app-aarch64-unknown-linux-musl arm64 app-rdkb-arm64.tar
-          rdkb/bundle.sh out/app-armv7-unknown-linux-musleabihf arm app-rdkb-armv7.tar
-          tar -tvf app-rdkb-arm64.tar
+          rdkb/bundle.sh out/bfd-aarch64-unknown-linux-musl arm64 bfd-rdkb-arm64.tar
+          rdkb/bundle.sh out/bfd-armv7-unknown-linux-musleabihf arm bfd-rdkb-armv7.tar
+          tar -tvf bfd-rdkb-arm64.tar
