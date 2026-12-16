@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/cpecontainers/app-sample-bfd/compare/v0.1.1...v0.2.0) (2026-12-16)
+
+
+### Added
+
+* a linux/mips64 build, for big-endian Octeon gateways ([#6](https://github.com/cpecontainers/app-sample-bfd/issues/6)) ([3474bdd](https://github.com/cpecontainers/app-sample-bfd/commit/3474bdd8359789ec9c611da00bb0855ca51d811d))
+
 ## [0.1.1](https://github.com/cpecontainers/app-sample-bfd/compare/v0.1.0...v0.1.1) (2026-12-13)
 
 
