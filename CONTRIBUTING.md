@@ -8,6 +8,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 docker build --target binaries -o out .   # static binaries per architecture
+docker build --target test-mips64 .       # the tests on a big-endian CPU
 ```
 
 CI fails a binary over the budget in `.github/workflows/ci.yml`. A

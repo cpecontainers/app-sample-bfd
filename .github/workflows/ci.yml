@@ -20,6 +20,14 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
+  mips64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: The tests on a big-endian CPU
+        run: docker buildx build --target test-mips64 .
+
   binaries:
     runs-on: ubuntu-latest
     steps:
