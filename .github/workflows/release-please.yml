@@ -99,7 +99,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/arm/v7,linux/arm64,linux/amd64
+          platforms: linux/arm/v7,linux/arm64,linux/amd64,linux/mips64
           push: true
           provenance: mode=max
           sbom: true
@@ -117,14 +117,15 @@ jobs:
         run: cosign sign --yes "$IMAGE@$DIGEST"
       # Some gateways' image pullers cannot read a multi-architecture
       # index. Each architecture's image is also tagged by itself, as
-      # <version>-amd64, <version>-arm64 and <version>-armv7, and signed.
+      # <version>-amd64, <version>-arm64, <version>-armv7 and
+      # <version>-mips64, and signed.
       - name: Tag each architecture by itself
         env:
           GH_TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
         run: |
           printf '%s' "$GH_TOKEN" | skopeo login ghcr.io -u "$ACTOR" --password-stdin
-          for platform in amd64: arm64: arm:v7; do
+          for platform in amd64: arm64: arm:v7 mips64:; do
             arch=${platform%%:*}
             variant=${platform#*:}
             tag="$VERSION-$arch$variant"

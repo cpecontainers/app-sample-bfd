@@ -17,7 +17,7 @@ spec:
     - execution: container
       language: rust
       linkage: static-musl
-      platforms: [linux/arm/v7, linux/arm64, linux/amd64]
+      platforms: [linux/arm/v7, linux/arm64, linux/amd64, linux/mips64]
   footprint:
     # Declared limits. Measured values belong in compatibility records.
     binaryBytesMax: 1000000

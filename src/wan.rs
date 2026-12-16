@@ -136,24 +136,32 @@ pub fn find(only: Option<&str>) -> Result<Wan, String> {
 mod tests {
     use super::*;
 
-    const ROUTES: &str = "\
-Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
-erouter0\t00000000\t0101010A\t0003\t0\t0\t10\t00000000\t0\t0\t0
-brlan0\t0000000A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0
-eth9\t00000000\t0102A8C0\t0003\t0\t0\t5\t00000000\t0\t0\t0
-";
+    /// /proc/net/route as this CPU's kernel would print it.
+    fn routes() -> String {
+        let hex = |a: [u8; 4]| format!("{:08X}", u32::from_ne_bytes(a));
+        format!(
+            "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+             erouter0\t00000000\t{}\t0003\t0\t0\t10\t00000000\t0\t0\t0\n\
+             brlan0\t{}\t00000000\t0001\t0\t0\t0\t{}\t0\t0\t0\n\
+             eth9\t00000000\t{}\t0003\t0\t0\t5\t00000000\t0\t0\t0\n",
+            hex([10, 1, 1, 1]),
+            hex([10, 0, 0, 0]),
+            hex([255, 255, 255, 0]),
+            hex([192, 168, 2, 1]),
+        )
+    }
 
     #[test]
     fn the_default_route_with_the_lowest_metric() {
         assert_eq!(
-            default_route(ROUTES, None),
+            default_route(&routes(), None),
             Some(("eth9".to_string(), Ipv4Addr::new(192, 168, 2, 1)))
         );
         assert_eq!(
-            default_route(ROUTES, Some("erouter0")),
+            default_route(&routes(), Some("erouter0")),
             Some(("erouter0".to_string(), Ipv4Addr::new(10, 1, 1, 1)))
         );
-        assert_eq!(default_route(ROUTES, Some("brlan0")), None);
+        assert_eq!(default_route(&routes(), Some("brlan0")), None);
     }
 
     #[test]
