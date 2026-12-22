@@ -18,5 +18,5 @@ checksum = "3eaf3ede3fee6db1a4c2ee091bf8a8b4dccdc6d17f656fb07896ee72867612f2"
 
 [[package]]
 name = "usp"
-version = "0.3.0"
-source = "git+https://github.com/cpecontainers/usp?tag=v0.3.0#bafcd667d68666e7d1492a758175eeeb8bb1086c"
+version = "0.5.0"
+source = "git+https://github.com/cpecontainers/usp?tag=v0.5.0#28c4affe5a19e7bbe8695210adfc04cff36d3163"
