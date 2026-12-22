@@ -324,6 +324,9 @@ fn line(event: &str, run: &Run, extra: &str) -> String {
 }
 
 fn main() {
+    // The app is its container's first process, which gets no stop
+    // signal unless it asks: without this a stop waits for the kill.
+    usp::stop::exit_on_signal();
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let fail = |msg: String| -> ! {
         eprintln!("bfd: {msg}");
