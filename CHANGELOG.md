@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/cpecontainers/app-sample-bfd/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+
+### Fixed
+
+* stop when the gateway stops the app, on every runtime ([#8](https://github.com/cpecontainers/app-sample-bfd/issues/8)) ([ed4fd85](https://github.com/cpecontainers/app-sample-bfd/commit/ed4fd8529d730940f081970fb81b6ffe8e8eb5d0))
+
 ## [0.2.0](https://github.com/cpecontainers/app-sample-bfd/compare/v0.1.1...v0.2.0) (2026-12-16)
 
 
